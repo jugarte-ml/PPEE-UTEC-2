@@ -1,0 +1,951 @@
+## Traveling salesman problem
+
+En este proyecto implementarás **Simulated Annealing** para resolver una versión del **Traveling Salesman Problem (TSP)**. El objetivo inicial será encontrar una ruta cerrada de mínima distancia que visite cada ciudad exactamente una vez y regrese a la ciudad inicial. Después generalizarás el modelo para minimizar tiempo de recorrido y, finalmente, para considerar simultáneamente distancia y tiempo.
+
+El proyecto está diseñado para que completes los puntos clave del algoritmo, ejecutes experimentos con distintos valores de $T_N$ y analices la sensibilidad del método ante la temperatura final, la cantidad de iteraciones y la estructura del vecindario.
+
+## 1. Formulación del problema TSP
+
+Sea $C = \{0,1,\ldots,n-1\}$ el conjunto de ciudades. Cada ciudad $i$ tiene coordenadas bidimensionales $(x_i,y_i)$.
+
+La distancia euclidiana entre dos ciudades $i$ y $j$ se define como:
+
+$$
+d_{ij}=\sqrt{(x_i-x_j)^2+(y_i-y_j)^2}.
+$$
+
+Una ruta se representa mediante una permutación:
+
+$$
+\pi = (\pi_0,\pi_1,\ldots,\pi_{n-1}),
+$$
+
+donde cada ciudad aparece exactamente una vez. Como la ruta es cerrada, después de visitar $\pi_{n-1}$ se regresa a $\pi_0$.
+
+La función objetivo de distancia es:
+
+$$
+L(\pi)=\sum_{k=0}^{n-2} d_{\pi_k,\pi_{k+1}} + d_{\pi_{n-1},\pi_0}.
+$$
+
+### Actividad 1: 
+
+:::: callout-do-it
+::: callout-title
+Responsa las siguientes preguntas:
+:::
+1.  ¿Cuál es el espacio de estados del problema? \
+2.  ¿Cómo se representan las soluciones candidatas?\ 
+3.  ¿Por qué el número de rutas posibles crece factorialmente?\ 
+4.  ¿Por qué este problema es adecuado para una metaheurística estocástica?\ 
+5.  ¿Qué significa aceptar temporalmente una solución no óptima en Simulated Annealing? \
+::::
+
+
+
+
+## 2. Preparación del ambiente
+
+```{python}
+#| label: setup
+import itertools
+import math
+import time
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+```
+
+```{python}
+#| label: random-seed
+SEED = 2026
+rng = np.random.default_rng(SEED)
+```
+
+## 3. Datos y funciones base
+
+### 3.1 Matriz de distancias
+
+Ahora nos enfocamos en construir nuestras herramientas, necesitamos la distancia entre las ciudades. De esta forma, si tenemos las ciudades A, B y C, los elementos de la matriz de distancias son las distancias entre A, B y C.
+
+$$D = \left( \begin{matrix} 
+      d(A,A) &  d(A,B) & d(A,C) \\
+      d(B,A) &  d(B,B) & d(B,C) \\
+      d(C,A) &  d(C,B) & d(C,C)
+      \end{matrix} \right)$$
+
+```{python}
+#| label: distance-matrix
+def distance_matrix(coords: np.ndarray) -> np.ndarray:
+    """
+    Recibe un arreglo de coordenadas de tamaño n x 2.
+    Devuelve la matriz n x n de distancias euclidianas.
+    """
+    coords = np.asarray(coords, dtype=float)
+    diff = coords[:, None, :] - coords[None, :, :]
+    D = np.sqrt(np.sum(diff**2, axis=2))
+    np.fill_diagonal(D, 0.0)
+    return D
+```
+
+### 3.2 Costo de una ruta
+
+Completa la función. Debe recibir una ruta y una matriz de costos. La matriz de costos puede ser de distancias, tiempos o costos combinados.
+
+De esta forma, si consideramos la matriz de distancias como la matriz de costos C, entonces el costo de la ruta [0,3,2,5] es:
+
+$$C = C(0,3) + c(3,2) + c(2,5) + c(5,0)$$
+
+```{python}
+#| label: route-cost
+#| eval: false
+def route_cost(route: list[int] | np.ndarray, cost_matrix: np.ndarray) -> float:
+    """
+    Calcula el costo total de una ruta cerrada.
+
+    Parámetros
+    ----------
+    route:
+        Permutación de ciudades, por ejemplo [0, 3, 2, 1].
+    cost_matrix:
+        Matriz C donde C[i, j] es el costo de ir de i a j.
+
+    Retorna
+    -------
+    float
+        Costo total de la ruta cerrada.
+    """
+    # TODO 1:
+    # Inicializa el costo total.
+
+    # TODO 2:
+    # Suma el costo de ir desde route[k] hasta route[k+1].
+
+    # TODO 3:
+    # Suma el costo de regresar desde la última ciudad hasta la primera.
+
+    # TODO 4:
+    # Devuelve el costo total.
+    raise NotImplementedError("Completa route_cost")
+```
+
+------------------------------------------------------------------------
+
+## 4. Validación exacta con 5 ciudades
+
+Antes de usar Simulated Annealing, valida tu implementación con un caso pequeño. Para $n=5$, es posible enumerar todas las rutas fijando la ciudad 0 como origen para evitar rotaciones equivalentes.
+
+```{python}
+#| label: simple-case
+coords5 = np.array([
+    [0.0, 0.0],
+    [1.0, 0.0],
+    [1.0, 1.0],
+    [0.0, 1.0],
+    [0.5, 0.5]
+])
+
+D5 = distance_matrix(coords5)
+D5
+```
+
+### 4.1 Solución exacta por fuerza bruta
+
+Esta función se entrega como validador independiente. Fija la ciudad 0 y enumera todas las permutaciones restantes, determina la ruta óptima, el inconveniente es la complejidad de dicha solución.
+
+```{python}
+#| label: brute-force-validator
+def exact_tsp_bruteforce(cost_matrix: np.ndarray, start: int = 0):
+    """
+    Resuelve exactamente un TSP pequeño por enumeración exhaustiva.
+    Solo debe usarse para n pequeño.
+    """
+    n = cost_matrix.shape[0]
+    cities = list(range(n))
+    others = [c for c in cities if c != start]
+
+    best_route = None
+    best_cost = math.inf
+
+    for perm in itertools.permutations(others):
+        route = [start, *perm]
+        total = sum(cost_matrix[route[k], route[(k + 1) % n]] for k in range(n))
+        if total < best_cost:
+            best_cost = total
+            best_route = route
+
+    return best_route, best_cost
+
+exact_route5, exact_cost5 = exact_tsp_bruteforce(D5)
+exact_route5, exact_cost5
+```
+
+### 4.2 Visualización de una ruta
+
+```{python}
+#| label: plot-route-def
+def plot_route(coords: np.ndarray, route: list[int] | np.ndarray, title: str = "Ruta"):
+    """Grafica una ruta cerrada en 2D."""
+    route = list(route)
+    path = route + [route[0]]
+    path_coords = coords[path]
+
+    plt.figure(figsize=(6, 6))
+    plt.scatter(coords[:, 0], coords[:, 1], s=80)
+    plt.plot(path_coords[:, 0], path_coords[:, 1], marker="o")
+
+    for idx, (x, y) in enumerate(coords):
+        plt.text(x, y, f" {idx}", fontsize=10)
+
+    plt.title(title)
+    plt.xlabel("x")
+    plt.ylabel("y")
+    plt.axis("equal")
+    plt.grid(True)
+    plt.show()
+
+plot_route(coords5, exact_route5, title=f"Ruta exacta 5 ciudades | costo = {exact_cost5:.3f}")
+```
+
+### Actividad 2: verifica tu función `route_cost`
+
+Después de completar `route_cost`, ejecuta:
+
+```{python}
+#| label: validate-route-cost
+#| eval: false
+student_cost5 = route_cost(exact_route5, D5)
+print("Costo exacto:", exact_cost5)
+print("Costo calculado con route_cost:", student_cost5)
+
+assert abs(student_cost5 - exact_cost5) < 1e-9
+```
+
+Esta función nos permite comparar la función costo que hemos construido al inicio(tarea) y la forma en como se determina el costo en la función `exact_tsp_bruteforce`. Estos valores deben de coincider, en dicho caso se pide modificar la función `exact_tsp_bruteforce` para que use `route_cost`.
+
+------------------------------------------------------------------------
+
+## 5. Simulated Annealing para TSP
+
+### 5.1 Idea central
+
+Simulated Annealing considera una solución actual $\pi$ y genera una solución vecina $\pi'$. Si la nueva solución mejora el costo, se acepta. Si empeora, puede aceptarse con probabilidad:
+
+$$
+P(\text{aceptar}) = \exp\left(-\frac{\Delta}{T}\right), \quad \Delta = L(\pi') - L(\pi).
+$$
+
+Cuando $T$ es alta, el algoritmo explora más. Cuando $T$ baja, el algoritmo se vuelve más conservador.
+
+En este proyecto usarás una temperatura inicial $T_0$ y una temperatura final $T_N$. La temperatura puede actualizarse mediante enfriamiento geométrico:
+
+$$
+T_{k+1}=\alpha T_k, \quad 0<\alpha<1.
+$$
+
+### Actividad 3: interpreta los parámetros
+
+:::: callout-do-it
+::: callout-title
+Responsa:
+:::
+1.  Si $T_N$ es muy alto, el algoritmo termina cuando todavía acepta muchas soluciones no óptimas ¿Explique que ocurre en este caso?\ 
+2.  Si $T_N$ es extremadamente bajo, el algoritmo puede tardar más. ¿Qué ventaja y qué desventaja tiene?\
+3.  ¿Qué ocurre si $\alpha$ está muy cerca de 1?\
+4.  ¿Qué ocurre si $\alpha$ es demasiado pequeño?\
+5. Busque la forma de $T_n$ para que la búsqueda sea la mejor. Busque esto en la libros o textos sobre simulated anneling.\
+::::
+
+------------------------------------------------------------------------
+
+## 6. Vecindario de soluciones
+
+Para la elección del siguiente estado elegido para el algoritmo simulated anneling usaremos un algoritmo **2-opt**: se eligen dos posiciones de la ruta y se invierte el segmento entre ellas. Este vecindario suele ser más eficaz que intercambiar dos ciudades aisladas porque puede eliminar cruces geométricos en rutas euclidianas.
+
+Por ejemplo, si tenemos:
+
+* [0,4,2,1,3,5,6] entonces podemos elegir i=1, y j=4, y tenemos que el siguiente estado o ruta a elegir es [0,3,1,2,4,5,6]
+
+* Estas rutas la llamaremos vecinos, y de esta forma realizaremos la búsqueda.
+
+```{python}
+#| label: neighbor-2opt
+#| eval: false
+def neighbor_2opt(route: list[int] | np.ndarray, rng: np.random.Generator):
+    """
+    Genera un vecino usando inversión 2-opt.
+
+    Ejemplo:
+    route = [0, 1, 2, 3, 4]
+    si i=1, j=3, entonces vecino = [0, 3, 2, 1, 4]
+    """
+    n = len(route)
+    new_route = list(route)
+
+    # TODO 1:
+    # Escoge dos índices i, j distintos, con 0 <= i < j < n.
+
+    # TODO 2:
+    # Invierte el segmento entre i y j, incluyendo ambos extremos.
+
+    # TODO 3:
+    # Devuelve la nueva ruta.
+    raise NotImplementedError("Completa neighbor_2opt")
+```
+
+### Actividad 4: prueba el vecindario
+
+```{python}
+#| label: test-neighbor
+#| eval: false
+route_test = [0, 1, 2, 3, 4]
+for _ in range(5):
+    candidate = neighbor_2opt(route_test, rng)
+    print(candidate, "| permutación válida:", 
+    sorted(candidate) == sorted(route_test))
+```
+
+Mencione de que otra forma podrías recorrer todas las rutas posibles.
+
+------------------------------------------------------------------------
+
+## 7. Criterio de aceptación
+
+La siguiente función, solamente acepta o no una ruta nueva. 
+
+```{python}
+#| label: accept-move
+#| eval: false
+def accept_move(delta: float, T: float, rng: np.random.Generator) -> bool:
+    """
+    Decide si se acepta una solución candidata.
+
+    delta = costo_candidato - costo_actual.
+    """
+    # TODO 1:
+    # Si delta <= 0, acepta siempre.
+
+    # TODO 2:
+    # Si delta > 0, acepta con probabilidad exp(-delta / T).
+
+    # TODO 3:
+    # Usa rng.random() para comparar contra la probabilidad.
+    raise NotImplementedError("Completa accept_move")
+```
+
+------------------------------------------------------------------------
+
+## 8. Algoritmo principal
+
+Completa el algoritmo. La salida debe incluir la mejor ruta, el mejor costo y un historial de iteraciones. En esta parte, se pide que debajo de cada comentario se ponga el código que corresponde.
+
+```{python}
+#| label: simulated-annealing
+#| eval: false
+def simulated_annealing_tsp(
+    cost_matrix: np.ndarray,
+    T0: float,
+    TN: float,
+    alpha: float,
+    iters_per_temp: int,
+    rng: np.random.Generator,
+    initial_route: list[int] | None = None,
+    snapshot_every: int = 500,
+):
+    """
+    Implementa Simulated Annealing para TSP.
+
+    Parámetros
+    ----------
+    cost_matrix:
+        Matriz de costos entre ciudades.
+    T0:
+        Temperatura inicial.
+    TN:
+        Temperatura final. El algoritmo se detiene cuando T < TN.
+    alpha:
+        Factor de enfriamiento geométrico.
+    iters_per_temp:
+        Iteraciones por nivel de temperatura.
+    rng:
+        Generador aleatorio.
+    initial_route:
+        Ruta inicial opcional.
+    snapshot_every:
+        Frecuencia para guardar rutas intermedias.
+
+    Retorna
+    -------
+    best_route, best_cost, history
+    """
+    
+    if not (T0 > 0 and TN > 0):
+        raise ValueError("T0 y TN deben ser positivos.")
+    if not (0 < alpha < 1):
+        raise ValueError("alpha debe estar entre 0 y 1.")
+    if iters_per_temp <= 0:
+        raise ValueError("iters_per_temp debe ser positivo.")
+    
+    
+    n = cost_matrix.shape[0]
+
+    if initial_route is None:
+        current_route = list(rng.permutation(n))
+    else:
+        current_route = list(initial_route)
+
+    if sorted(current_route) != list(range(n)):
+        raise ValueError("initial_route debe ser una permutación de las ciudades.")
+      
+    # TODO: calcula current_cost usando route_cost.
+    current_cost = # TODO
+    
+    best_route = current_route.copy()
+    best_cost = current_cost
+
+    history = {
+        "iteration": [],
+        "temperature": [],
+        "current_cost": [],
+        "best_cost": [],
+        "accepted": [],
+        "snapshots": [],
+    }
+
+    T = T0
+    iteration = 0
+
+    while T >= TN:
+        for _ in range(iters_per_temp):
+            # TODO 3: genera candidate_route con neighbor_2opt.
+
+            # TODO 4: calcula candidate_cost.
+
+            # TODO 5: calcula delta.
+
+            # TODO 6: aplica accept_move.
+
+            # TODO 7: si se acepta, actualiza current_route y current_cost.
+
+            # TODO 8: si current_cost mejora best_cost, actualiza best_route y best_cost.
+
+            # TODO 9: guarda iteration, temperature, current_cost, best_cost y accepted.
+
+            # TODO 10: cada snapshot_every iteraciones, guarda una copia de best_route.
+
+            iteration += 1
+
+        # TODO 11: actualiza temperatura con enfriamiento geométrico.
+        # T = ...
+        raise NotImplementedError("Completa el cuerpo del while")
+
+    return best_route, best_cost, history
+```
+
+------------------------------------------------------------------------
+
+## 9. Experimentos con distintos valores de $T_N$
+
+Una vez completado el algoritmo, ejecuta al menos tres configuraciones de $T_N$. Mantén los demás parámetros constantes para aislar el efecto de la temperatura final. 
+
+```{python}
+#| label: experiment-function
+#| eval: false
+def run_experiments_TN(
+    cost_matrix,
+    TN_values,
+    T0=10.0,
+    alpha=0.995,
+    iters_per_temp=25,
+    n_reps=10,
+    base_seed=1000,
+):
+    rows = []
+
+    for TN in TN_values:
+        for rep in range(n_reps):
+            local_rng = np.random.default_rng(base_seed + rep)
+            start_time = time.perf_counter()
+
+            best_route, best_cost, history = simulated_annealing_tsp(
+                cost_matrix=cost_matrix,
+                T0=T0,
+                TN=TN,
+                alpha=alpha,
+                iters_per_temp=iters_per_temp,
+                rng=local_rng,
+            )
+
+            elapsed = time.perf_counter() - start_time
+            accepted_rate = np.mean(history["accepted"])
+
+            rows.append({
+                "TN": TN,
+                "rep": rep,
+                "best_cost": best_cost,
+                "accepted_rate": accepted_rate,
+                "iterations": len(history["iteration"]),
+                "time_seconds": elapsed,
+            })
+
+    return pd.DataFrame(rows)
+```
+
+```{python}
+#| label: run-experiments-simple
+#| eval: false
+TN_values = [1.0, 0.1, 0.01, 0.001]
+results5 = run_experiments_TN(D5, TN_values, T0=5.0, alpha=0.99, iters_per_temp=10, n_reps=20)
+results5.groupby("TN").agg(
+    mean_best_cost=("best_cost", "mean"),
+    min_best_cost=("best_cost", "min"),
+    std_best_cost=("best_cost", "std"),
+    mean_acceptance=("accepted_rate", "mean"),
+    mean_iterations=("iterations", "mean"),
+    mean_time=("time_seconds", "mean"),
+)
+```
+
+### Actividad 5: análisis de $T_N$
+
+
+:::: callout-do-it
+::: callout-title
+Responsa:
+:::
+1.  ¿Qué valor de $T_N$ produjo mejores soluciones promedio?\
+2.  ¿Cuál produjo mayor tasa de aceptación?\
+3.  ¿Cuál tuvo mayor tiempo de ejecución?\
+4.  ¿La mejor solución coincide con la solución exacta para 5 ciudades?\
+5.  ¿Qué valor recomendarías y por qué?\
+::::
+------------------------------------------------------------------------
+
+## 10. Evolución del costo y visualización de trayectoria
+
+```{python}
+#| label: plot-history
+#| eval: false
+def plot_history(history, title="Evolución del costo"):
+    plt.figure(figsize=(8, 4))
+    plt.plot(history["iteration"], history["current_cost"], label="Costo actual")
+    plt.plot(history["iteration"], history["best_cost"], label="Mejor costo")
+    plt.xlabel("Iteración")
+    plt.ylabel("Costo")
+    plt.title(title)
+    plt.legend()
+    plt.grid(True)
+    plt.show()
+```
+
+```{python}
+#| label: best-simple-visualization
+#| eval: false
+local_rng = np.random.default_rng(123)
+best_route5, best_cost_sa5, history5 = simulated_annealing_tsp(
+    D5,
+    T0=5.0,
+    TN=0.001,
+    alpha=0.99,
+    iters_per_temp=20,
+    rng=local_rng,
+    snapshot_every=50,
+)
+
+print("Costo exacto:", exact_cost5)
+print("Costo SA:", best_cost_sa5)
+
+plot_history(history5, title="SA en caso simple de 5 ciudades")
+plot_route(coords5, best_route5, title=f"Mejor ruta SA 5 ciudades | costo = {best_cost_sa5:.3f}")
+```
+
+### 10.1 Trayectorias 2D intermedias
+
+Grafica algunas rutas guardadas durante el proceso. Esto permite observar cómo la ruta se va modificando.
+
+```{python}
+#| label: route-snapshots
+#| eval: false
+def plot_route_snapshots(coords, snapshots, max_plots=6):
+    if len(snapshots) == 0:
+        print("No hay snapshots guardados.")
+        return
+
+    selected = snapshots[:max_plots]
+    for idx, route in enumerate(selected):
+        plot_route(coords, route, title=f"Snapshot {idx + 1}")
+
+plot_route_snapshots(coords5, history5["snapshots"], max_plots=4)
+```
+
+------------------------------------------------------------------------
+
+## 11. Caso complejo: 50 ciudades
+
+Genera un conjunto aleatorio de ciudades en un cuadrado de $100 \times 100$ unidades. En este caso ya no es viable comparar contra fuerza bruta.
+
+```{python}
+#| label: complex-case-data
+n_complex = 50
+coords50 = rng.uniform(0, 100, size=(n_complex, 2))
+D50 = distance_matrix(coords50)
+
+plt.figure(figsize=(6, 6))
+plt.scatter(coords50[:, 0], coords50[:, 1], s=40)
+for idx, (x, y) in enumerate(coords50):
+    plt.text(x, y, f" {idx}", fontsize=8)
+plt.title("Instancia aleatoria de 50 ciudades")
+plt.xlabel("x")
+plt.ylabel("y")
+plt.axis("equal")
+plt.grid(True)
+plt.show()
+```
+
+```{python}
+#| label: complex-case-run
+#| eval: false
+TN_values_complex = [1.0, 0.1, 0.01]
+results50 = run_experiments_TN(
+    D50,
+    TN_values_complex,
+    T0=100.0,
+    alpha=0.995,
+    iters_per_temp=50,
+    n_reps=10,
+    base_seed=5000,
+)
+
+summary50 = results50.groupby("TN").agg(
+    mean_best_cost=("best_cost", "mean"),
+    min_best_cost=("best_cost", "min"),
+    std_best_cost=("best_cost", "std"),
+    mean_acceptance=("accepted_rate", "mean"),
+    mean_iterations=("iterations", "mean"),
+    mean_time=("time_seconds", "mean"),
+)
+summary50
+```
+
+```{python}
+#| label: complex-best-route
+#| eval: false
+best_row = results50.loc[results50["best_cost"].idxmin()]
+print(best_row)
+
+local_rng = np.random.default_rng(5000 + int(best_row["rep"]))
+best_route50, best_cost50, history50 = simulated_annealing_tsp(
+    D50,
+    T0=100.0,
+    TN=float(best_row["TN"]),
+    alpha=0.995,
+    iters_per_temp=50,
+    rng=local_rng,
+    snapshot_every=1000,
+)
+
+plot_history(history50, title="Evolución del costo: 50 ciudades")
+plot_route(coords50, best_route50, title=f"Mejor ruta para 50 ciudades | costo = {best_cost50:.2f}")
+```
+
+### Actividad 6: análisis del caso complejo
+
+:::: callout-do-it
+::: callout-title
+Responsa:
+:::
+1.  ¿Qué diferencia observas entre el caso de 5 ciudades y el caso de 50 ciudades?\
+2.  ¿La variabilidad entre réplicas aumenta o disminuye?\
+3.  ¿Qué evidencia tienes de que el algoritmo quedó atrapado o no en mínimos locales?\
+4.  ¿Qué cambiarías: $T_0$, $T_N$, $\alpha$, `iters_per_temp` o el vecindario?\
+::::
+
+
+------------------------------------------------------------------------
+
+## 12. Generalización 1: minimizar tiempo de recorrido
+
+En muchas aplicaciones reales, la distancia no es el único criterio. Una ruta más corta puede ser lenta si pasa por vías congestionadas, semáforos, peajes o zonas con baja velocidad promedio.
+
+Construiremos una matriz de tiempos:
+
+$$
+\tau_{ij}=\frac{d_{ij}}{v_{ij}} + b_{ij},
+$$
+
+donde:
+
+-   $d_{ij}$ es la distancia.
+-   $v_{ij}$ es una velocidad promedio entre $i$ y $j$.
+-   $b_{ij}$ es un retraso adicional.
+
+Esta matriz puede ser **asimétrica**, porque ir de $i$ a $j$ puede tomar un tiempo distinto que ir de $j$ a $i$.
+
+```{python}
+#| label: time-matrix
+def build_time_matrix(
+    coords: np.ndarray,
+    rng: np.random.Generator,
+    v_min: float = 25.0,
+    v_max: float = 80.0,
+    delay_scale: float = 0.03,
+    directed: bool = True,
+):
+    """
+    Construye una matriz de tiempos sintética.
+
+    Las coordenadas se interpretan como kilómetros.
+    La velocidad está en km/h.
+    El retraso adicional está en horas.
+    """
+    D = distance_matrix(coords)
+    n = D.shape[0]
+
+    speeds = rng.uniform(v_min, v_max, size=(n, n))
+    delays = rng.exponential(delay_scale, size=(n, n))
+
+    if not directed:
+        speeds = (speeds + speeds.T) / 2
+        delays = (delays + delays.T) / 2
+
+    T = D / speeds + delays
+    np.fill_diagonal(T, 0.0)
+    return T
+
+Time50 = build_time_matrix(coords50, rng=np.random.default_rng(7000), directed=True)
+Time50[:5, :5]
+```
+
+Ejecuta ahora el mismo algoritmo, pero usando `Time50` como matriz de costos.
+
+```{python}
+#| label: time-optimization
+#| eval: false
+best_route_time50, best_time50, history_time50 = simulated_annealing_tsp(
+    Time50,
+    T0=5.0,
+    TN=0.001,
+    alpha=0.995,
+    iters_per_temp=50,
+    rng=np.random.default_rng(8000),
+    snapshot_every=1000,
+)
+
+# Evalúa también la distancia de esa ruta.
+distance_of_time_route = route_cost(best_route_time50, D50)
+
+print("Tiempo total optimizado:", best_time50)
+print("Distancia de la ruta optimizada por tiempo:", distance_of_time_route)
+
+plot_history(history_time50, title="Optimización por tiempo")
+plot_route(coords50, best_route_time50, title=f"Ruta optimizada por tiempo | tiempo = {best_time50:.2f} h")
+```
+
+### Actividad 7: distancia versus tiempo
+
+Compara la ruta que minimiza distancia con la ruta que minimiza tiempo:
+
+```{python}
+#| label: compare-distance-time
+#| eval: false
+comparison = pd.DataFrame([
+    {
+        "criterion": "min_distance",
+        "distance": route_cost(best_route50, D50),
+        "time": route_cost(best_route50, Time50),
+    },
+    {
+        "criterion": "min_time",
+        "distance": route_cost(best_route_time50, D50),
+        "time": route_cost(best_route_time50, Time50),
+    },
+])
+comparison
+```
+
+:::: callout-do-it
+::: callout-title
+Responda:
+:::
+1.  ¿La ruta de menor distancia es también la de menor tiempo?\
+2.  ¿Qué puede explicar la diferencia?\
+3.  ¿Por qué una matriz de tiempos puede ser asimétrica?\
+::::
+------------------------------------------------------------------------
+
+## 13. Generalización 2: optimizar distancia y tiempo simultáneamente
+
+Una forma simple de combinar distancia y tiempo es usar una función objetivo ponderada:
+
+$$
+J_\lambda(\pi)=\lambda \frac{L(\pi)}{L_{ref}} + (1-\lambda)\frac{\tau(\pi)}{\tau_{ref}}, \quad 0 \leq \lambda \leq 1.
+$$
+
+Donde:
+
+-   $L(\pi)$ es la distancia total.
+-   $\tau(\pi)$ es el tiempo total.
+-   $L_{ref}$ y $\tau_{ref}$ son escalas de normalización.
+-   $\lambda=1$ prioriza distancia.
+-   $\lambda=0$ prioriza tiempo.
+
+```{python}
+#| label: combined-cost-matrix
+#| eval: false
+def combined_cost_matrix(D: np.ndarray, Time: np.ndarray, lam: float):
+    """
+    Construye una matriz de costo combinado normalizado.
+    """
+    D_scale = np.mean(D[D > 0])
+    T_scale = np.mean(Time[Time > 0])
+
+    C = lam * (D / D_scale) + (1 - lam) * (Time / T_scale)
+    np.fill_diagonal(C, 0.0)
+    return C
+```
+
+```{python}
+#| label: multiobjective-sweep
+#| eval: false
+lambda_values = [0.0, 0.25, 0.5, 0.75, 1.0]
+rows = []
+routes_by_lambda = {}
+
+for lam in lambda_values:
+    C_lam = combined_cost_matrix(D50, Time50, lam)
+
+    best_route_lam, best_cost_lam, history_lam = simulated_annealing_tsp(
+        C_lam,
+        T0=20.0,
+        TN=0.001,
+        alpha=0.995,
+        iters_per_temp=50,
+        rng=np.random.default_rng(9000 + int(100 * lam)),
+        snapshot_every=1000,
+    )
+
+    routes_by_lambda[lam] = best_route_lam
+
+    rows.append({
+        "lambda": lam,
+        "combined_cost": best_cost_lam,
+        "distance": route_cost(best_route_lam, D50),
+        "time": route_cost(best_route_lam, Time50),
+    })
+
+pareto_df = pd.DataFrame(rows)
+pareto_df
+```
+
+```{python}
+#| label: pareto-plot
+#| eval: false
+plt.figure(figsize=(6, 5))
+plt.scatter(pareto_df["distance"], pareto_df["time"], s=80)
+for _, row in pareto_df.iterrows():
+    plt.text(row["distance"], row["time"], f" λ={row['lambda']}")
+plt.xlabel("Distancia total")
+plt.ylabel("Tiempo total")
+plt.title("Compromiso distancia-tiempo")
+plt.grid(True)
+plt.show()
+```
+
+### Actividad 8: análisis multiobjetivo
+
+:::: callout-do-it
+::: callout-title
+Responda:
+:::
+1.  ¿Cómo cambia la distancia cuando $\lambda$ aumenta?\
+2.  ¿Cómo cambia el tiempo cuando $\lambda$ aumenta?\
+3.  ¿Existe un valor de $\lambda$ que parezca un buen compromiso?\
+4.  ¿Por qué es importante normalizar distancia y tiempo antes de combinarlos?\
+5.  ¿Qué limitación tiene convertir un problema multiobjetivo en una suma ponderada?\
+::::
+
+
+
+
+------------------------------------------------------------------------
+
+## 14. Entregable
+
+
+:::: callout-do-it
+::: callout-title
+Redacte un reporte de 10 hojas máximo sin código respondiendo las siguientes preguntas. Finalmente realice una presentación en PPT sobre la solución.
+:::
+1.  Cómo formulaste el TSP como problema de optimización combinatoria.\
+2.  Qué papel tienen la aleatoriedad, la temperatura y la probabilidad de aceptación.\
+3.  Qué aprendiste del caso de 5 ciudades.\
+4.  Qué cambió al resolver el caso de 50 ciudades.\
+5.  Qué efecto tuvo variar $T_N$.\
+6.  Diferencias entre minimizar distancia y minimizar tiempo.\
+7.  Interpretación del compromiso distancia-tiempo.\
+8.  Limitaciones del algoritmo.\
+9.  Posibles mejoras: 2-opt local final, reinicios aleatorios, distintos vecindarios, calendarios adaptativos, paralelización o comparación con otra metaheurística.\
+::::
+
+------------------------------------------------------------------------
+
+## 15. Rúbrica 
+
+| Criterio                                                         | Puntaje |
+|-------------------------------|----------------------------------------:|
+| Formulación matemática del TSP                                   |      2 |
+| Implementación correcta de `route_cost`, vecindario y aceptación |      2 |
+| Implementación completa de Simulated Annealing                   |      2 |
+| Validación exacta con 5 ciudades                                 |      1 |
+| Experimentos con distintos valores de $T_N$                      |      1 |
+| Visualización 2D y análisis de evolución del costo               |      1 |
+| Caso complejo y discusión                                        |      1 |
+| Generalizaciones a tiempo y distancia-tiempo                     |      2 |
+| Claridad del documento ppt, interpretación y conclusiones         |      3 |
+| Respuestas en su exposición                                      |      5 |
+| **Total**                                                        | **20** |
+
+------------------------------------------------------------------------
+
+## 16. Referencias recomendadas
+
+1.  Kirkpatrick, S., Gelatt, C. D., & Vecchi, M. P. (1983). **Optimization by Simulated Annealing**. *Science*, 220(4598), 671–680. DOI: 10.1126/science.220.4598.671.\
+    https://www.science.org/doi/10.1126/science.220.4598.671
+
+2.  Černý, V. (1985). **Thermodynamical approach to the traveling salesman problem: An efficient simulation algorithm**. *Journal of Optimization Theory and Applications*, 45(1), 41–51. DOI: 10.1007/BF00940812.\
+    https://dl.acm.org/doi/10.1007/BF00940812
+
+3.  Osman, I. H. (1993). **Metastrategy simulated annealing and tabu search algorithms for the vehicle routing problem**. *Annals of Operations Research*, 41, 421–451. DOI: 10.1007/BF02023004.\
+    https://link.springer.com/article/10.1007/BF02023004
+
+4.  Wang, C., Mu, D., Zhao, F., & Sutherland, J. W. (2015). **A parallel simulated annealing method for the vehicle routing problem with simultaneous pickup–delivery and time windows**. *Computers & Industrial Engineering*. DOI: 10.1016/j.cie.2015.02.005.\
+    https://www.sciencedirect.com/science/article/abs/pii/S0360835215000625
+
+5.  Rodrigues, E., Câmara, C., Almeida, M., Nunes, P., & Moura, A. (2023). **Traveling Salesman Problem: The Efficiency of Simulated Annealing Applied to a Real Case Study**. *Proceedings of the 6th European Conference on Industrial Engineering and Operations Management*.\
+    https://ieomsociety.org/proceedings/2023lisbon/123.pdf
+
+6.  Adil, N., & Lakhbab, H. (2023). **A new improved simulated annealing for traveling salesman problem**. *Mathematical Modeling and Computing*, 10(3), 764–771. DOI: 10.23939/mmc2023.03.764.\
+    https://science.lpnu.ua/mmc/all-volumes-and-issues/volume-10-number-3-2023/new-improved-simulated-annealing-traveling
+
+7.  Arce-Ortega, D. V. et al. (2025). **A Simulated Annealing Approach for the Homogeneous Capacitated Vehicle Routing Problem**. *Mathematics*, 13(19), 3209.\
+    https://www.mdpi.com/2227-7390/13/19/3209
+
+------------------------------------------------------------------------
+
+## 17. Apéndice: lista mínima de verificación
+
+Antes de entregar, verifica:
+
+-   [ ] `route_cost` calcula rutas cerradas correctamente.
+-   [ ] `neighbor_2opt` siempre devuelve una permutación válida.
+-   [ ] `accept_move` acepta mejoras siempre y empeoramientos con probabilidad dependiente de $T$.
+-   [ ] `simulated_annealing_tsp` actualiza ruta actual, mejor ruta e historial.
+-   [ ] El caso de 5 ciudades coincide con fuerza bruta.
+-   [ ] Se comparan al menos 3 valores de $T_N$.
+-   [ ] Hay al menos una gráfica de evolución del costo.
+-   [ ] Hay al menos una gráfica 2D de ruta.
+-   [ ] El caso complejo tiene al menos 40 ciudades.
+-   [ ] Se resuelve el problema usando tiempo como matriz de costos.
+-   [ ] Se realiza el barrido de $\lambda$ para distancia-tiempo.
+-   [ ] La discusión final conecta resultados con teoría de procesos estocásticos.

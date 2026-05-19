@@ -1,0 +1,29 @@
+project:
+  type: website
+  output-dir: docs
+  
+format:
+  html:
+    # turn off Quarto's title block so our header.html
+    # shows in its place
+    title-block-location: none
+
+    # include our header + styles
+    include-before-body: includes/header3.html
+    css: includes/custom.css
+
+    # TOC Table Of Content
+    # the actual list immediately after our <h2>
+    toc: true
+    toc-location: right
+    
+    include-after-body:  includes/footer.html
+  pdf:
+    number-sections: false
+jupyter: python3
+execute:
+  echo: true
+  eval: false
+  warning: false
+  message: false
+editor: visual
